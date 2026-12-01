@@ -1,161 +1,319 @@
-PROYECTO: HEAD-TRACKED 3D WINDOW
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Head-Tracked 3D Window</title>
+<style>
+:root{--bg:#05070c;--pn:rgba(10,15,26,.82);--ln:#1b2a3f;--ac:#19d3ff;--tx:#dce8f5;--mu:#7f93ab;--ok:#3dffa8;--wr:#ffb23a;--er:#ff4d6d}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#hud{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(12px,env(safe-area-inset-top));display:flex;gap:8px;align-items:center;padding:8px 12px;background:var(--pn);border:1px solid var(--ln);border-radius:10px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);max-width:calc(100vw - 90px)}
+#dot{width:10px;height:10px;border-radius:50%;background:#556;flex:none}
+#dot.ok{background:var(--ok);box-shadow:0 0 8px var(--ok)}#dot.wait{background:var(--wr)}#dot.err{background:var(--er)}
+#st{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#gear{position:fixed;right:max(12px,env(safe-area-inset-right));top:max(12px,env(safe-area-inset-top));width:42px;height:42px;border-radius:10px;border:1px solid var(--ln);background:var(--pn);color:var(--tx);font-size:20px;cursor:pointer;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#lost{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);padding:10px 16px;background:rgba(255,77,109,.18);border:1px solid var(--er);border-radius:10px;display:none;pointer-events:none}
+#panel{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(12px,env(safe-area-inset-top)) + 52px);width:min(330px,calc(100vw - 24px));max-height:calc(100% - 80px - env(safe-area-inset-top) - env(safe-area-inset-bottom));overflow:auto;padding:14px;background:var(--pn);border:1px solid var(--ln);border-radius:12px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);display:none}
+#panel.open{display:block}
+h1{font-size:15px;margin:0 0 10px;font-weight:650;letter-spacing:.2px}
+.row{display:flex;gap:8px;margin:8px 0}
+button.b{flex:1;padding:10px;border-radius:8px;border:1px solid var(--ln);background:#0e1626;color:var(--tx);font:inherit;cursor:pointer}
+button.b.pri{background:var(--ac);color:#04121a;border-color:var(--ac);font-weight:650}
+button.b:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.chk{display:flex;gap:8px;align-items:center;margin:8px 0;cursor:pointer}
+.sl{display:block;margin:10px 0}.sl span{display:flex;justify-content:space-between;color:var(--mu);font-size:12.5px}.sl b{color:var(--tx);font-weight:500}
+.sl input{width:100%;accent-color:var(--ac);margin:4px 0 0}
+.note{color:var(--mu);font-size:12px;margin:10px 0 0}
+#cam{position:fixed;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));width:132px;height:99px;object-fit:cover;transform:scaleX(-1);border-radius:10px;border:2px solid var(--er);background:#000;opacity:0;pointer-events:none}
+#cam.show{opacity:.92}#cam.ok{border-color:var(--ok)}
+@media (max-width:520px){#panel{left:12px;right:12px;width:auto}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><i id="dot"></i><span id="st">Cámara apagada</span></div>
+<button id="gear" aria-label="Ajustes">⚙</button>
+<div id="lost">Rostro no detectado. Colócate frente a la cámara.</div>
+<video id="cam" muted playsinline autoplay></video>
+<aside id="panel" class="open">
+  <h1>Ventana 3D con seguimiento de cabeza</h1>
+  <div class="row"><button class="b pri" id="bStart">Iniciar cámara</button><button class="b" id="bStop" disabled>Detener</button></div>
+  <label class="chk"><input type="checkbox" id="prev" checked> Mostrar vista previa de la cámara</label>
+  <label class="chk"><input type="checkbox" id="useZ" checked> Seguimiento de profundidad</label>
+  <div id="sliders"></div>
+  <div class="row"><button class="b" id="bCal">Calibrar aquí</button><button class="b" id="bReset">Reiniciar calibración</button></div>
+  <p class="note">La cámara solo funciona con HTTPS o en localhost. Siéntate a la distancia inicial, mira al centro de la pantalla y pulsa «Calibrar aquí». Ancho y alto deben coincidir con el tamaño físico de tu pantalla en centímetros; el alto se ajusta solo al cambiar el tamaño de la ventana.</p>
+</aside>
 
-Aplicación web de perspectiva 3D mediante seguimiento de cabeza
+<script type="module">
+import * as THREE from 'three';
+const $ = id => document.getElementById(id);
+const mobile = matchMedia('(pointer:coarse)').matches || /Android|iPhone|iPad/i.test(navigator.userAgent);
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+const IPD_CM = 9.0; // distancia real aprox. entre las comisuras externas de los ojos (landmarks 33 y 263)
 
-Actúa como un ingeniero senior especializado en JavaScript, Computer Vision, WebGL, Three.js y gráficos 3D en tiempo real.
+/* ---------- Configuración (unidades: centímetros) ---------- */
+const defaults = () => mobile
+  ? {sens:1, smooth:.6, dist:35, w:6.5, h:14, depth:1, useZ:true}
+  : {sens:1, smooth:.6, dist:60, w:34, h:19, depth:1, useZ:true};
+const cfg = defaults();
+const specs = [
+  ['sens','Sensibilidad',.2,3,.05,'×',2],['smooth','Suavizado',0,.95,.01,'',2],
+  ['dist','Distancia inicial',15,150,1,' cm',0],['w','Ancho de pantalla',3,120,.5,' cm',1],
+  ['h','Alto de pantalla',3,80,.5,' cm',1],['depth','Profundidad de la escena',.5,2.5,.05,'×',2]];
+const geomKeys = ['w','h','depth'];
+function showVals(){ specs.forEach(([id,,,,,u,d])=>{ $('v_'+id).textContent = cfg[id].toFixed(d)+u; }); }
+function syncUI(){ specs.forEach(([id])=>{ $(id).value = cfg[id]; }); $('useZ').checked = cfg.useZ; showVals(); }
+specs.forEach(([id,l,mn,mx,st])=>{
+  const d = document.createElement('label'); d.className='sl';
+  d.innerHTML = `<span>${l}<b id="v_${id}"></b></span><input type="range" id="${id}" min="${mn}" max="${mx}" step="${st}">`;
+  $('sliders').append(d);
+  $(id).addEventListener('input', e=>{ cfg[id] = +e.target.value; showVals(); if(geomKeys.includes(id)) build(); });
+});
+$('useZ').addEventListener('change', e=>{ cfg.useZ = e.target.checked; });
+$('prev').addEventListener('change', updatePreview);
+$('gear').addEventListener('click', ()=>$('panel').classList.toggle('open'));
 
-Quiero que desarrolles una aplicación web completamente funcional en un único archivo "index.html". Su objetivo es crear la ilusión de que la pantalla es una ventana física hacia un mundo tridimensional, utilizando la cámara frontal para detectar la posición de la cabeza del usuario y modificar la perspectiva de renderizado en tiempo real.
+function setStatus(kind, text){ $('dot').className = kind; $('st').textContent = text; }
 
-NO quiero una simple animación de un objeto que gira siguiendo mi cara. Quiero una verdadera perspectiva acoplada a la posición del observador (Head-Coupled Perspective).
+/* ---------- Renderer ---------- */
+let renderer;
+try{
+  renderer = new THREE.WebGLRenderer({canvas:$('c'), antialias:!mobile, powerPreference:'high-performance'});
+}catch(e){ setStatus('err','WebGL no disponible en este navegador'); throw e; }
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = mobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.setClearColor(0x05070c);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera();
+camera.matrixAutoUpdate = true;
+const world = new THREE.Group(); scene.add(world);
 
-1. TECNOLOGÍAS
+/* Luces persistentes (se reposicionan en build) */
+scene.add(new THREE.AmbientLight(0x6f86b0, 1.0));
+const spot = new THREE.SpotLight(0xfff0dc, 6, 0, 1.15, .8, 0);
+spot.castShadow = true; spot.shadow.mapSize.set(mobile?512:1024, mobile?512:1024); spot.shadow.bias = -0.0004;
+scene.add(spot, spot.target);
+const pc = new THREE.PointLight(0x19d3ff, 1.6, 0, 0), pm = new THREE.PointLight(0xff3d8b, 1.6, 0, 0);
+scene.add(pc, pm);
 
-Utiliza:
+/* ---------- Escena ---------- */
+let anim = [];
+function clearWorld(){
+  world.traverse(o=>{
+    if(o.geometry) o.geometry.dispose();
+    if(o.material) [].concat(o.material).forEach(m=>{ if(m.map) m.map.dispose(); m.dispose(); });
+  });
+  world.clear(); anim = [];
+}
+function gridTex(base, line, rx, ry){
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = base; g.fillRect(0,0,128,128);
+  g.strokeStyle = line; g.lineWidth = 3; g.strokeRect(0,0,128,128);
+  g.globalAlpha = .25; g.lineWidth = 1; g.beginPath();
+  g.moveTo(64,0); g.lineTo(64,128); g.moveTo(0,64); g.lineTo(128,64); g.stroke();
+  g.globalAlpha = .07; g.fillStyle = '#fff';
+  for(let i=0;i<70;i++) g.fillRect(Math.random()*128, Math.random()*128, 2, 2);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+function build(){
+  clearWorld();
+  const W = cfg.w, H = cfg.h, D = Math.max(W,H)*cfg.depth, u = Math.min(W,H), hw = W/2, hh = H/2, tile = u*.25;
+  scene.fog = new THREE.Fog(0x05070c, cfg.dist + D*.4, cfg.dist + D*2.4);
 
-- HTML5.
-- CSS3.
-- JavaScript moderno.
-- Three.js para renderizado 3D.
-- MediaPipe Face Landmarker para seguimiento facial.
-- WebGL para aceleración gráfica.
+  // Habitación: la pantalla es el plano z=0; la sala se extiende hacia -z
+  const wall = (w,h,x,y,z,rx,ry,base,line,rough,metal)=>{
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w,h),
+      new THREE.MeshStandardMaterial({map:gridTex(base,line,w/tile,h/tile), roughness:rough, metalness:metal}));
+    m.position.set(x,y,z); m.rotation.set(rx,ry,0); m.receiveShadow = true; world.add(m);
+  };
+  wall(W,H,0,0,-D,0,0,'#0b1322','#1d6f8f',.9,.1);                       // fondo
+  wall(W,D,0,-hh,-D/2,-Math.PI/2,0,'#0a0f1a','#27a3c7',.35,.3);        // suelo
+  wall(W,D,0,hh,-D/2,Math.PI/2,0,'#0a0f1a','#27a3c7',.9,.1);           // techo
+  wall(D,H,-hw,0,-D/2,0,Math.PI/2,'#10142a','#7a3fb0',.9,.1);          // pared izquierda
+  wall(D,H,hw,0,-D/2,0,-Math.PI/2,'#10142a','#7a3fb0',.9,.1);          // pared derecha
 
-Todo el código de la aplicación debe estar en un único archivo HTML. Puedes utilizar CDN para importar las bibliotecas externas, pero no debes requerir archivos locales adicionales, frameworks de compilación, Node.js ni instalaciones.
+  // Marcos luminosos a distintas profundidades (refuerzan la sensación de túnel)
+  [.2,.45,.7].forEach(f=>{
+    const z = -D*f, a = .985;
+    const pts = [[-hw*a,-hh*a],[hw*a,-hh*a],[hw*a,hh*a],[-hw*a,hh*a]].map(p=>new THREE.Vector3(p[0],p[1],z));
+    world.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineBasicMaterial({color:0x19d3ff, transparent:true, opacity:.55})));
+  });
 
-2. SISTEMA DE SEGUIMIENTO FACIAL
+  const mat = (c,r,m)=>new THREE.MeshStandardMaterial({color:c, roughness:r, metalness:m});
+  const add = (geo,mt,x,y,z,fn)=>{
+    const m = new THREE.Mesh(geo,mt); m.position.set(x,y,z); m.castShadow = m.receiveShadow = true;
+    world.add(m); if(fn) anim.push([m,fn]); return m;
+  };
+  const spin = (m,t)=>{ m.rotation.x = t*.4; m.rotation.y = t*.6; };
+  // Cubo central
+  add(new THREE.BoxGeometry(.32*u,.32*u,.32*u), mat(0x19d3ff,.25,.7), 0, -hh+.3*u, -D*.5, spin);
+  // Esfera, nudo, pilar, cilindro, cono y cubo trasero a distintas profundidades
+  add(new THREE.SphereGeometry(.13*u,32,24), mat(0xff3d8b,.15,.2), -hw*.5, -hh+.13*u, -D*.35);
+  add(new THREE.TorusKnotGeometry(.1*u,.035*u,96,12), mat(0xffa43a,.3,.8), hw*.5, -hh+.2*u, -D*.6, (m,t)=>{ m.rotation.y = t*.5; });
+  add(new THREE.BoxGeometry(.14*u,H*.55,.14*u), mat(0x8a94ff,.5,.4), -hw*.6, -hh+H*.275, -D*.8);
+  add(new THREE.CylinderGeometry(.08*u,.08*u,H*.35,24), mat(0x3dffa8,.4,.5), hw*.62, -hh+H*.175, -D*.5);
+  add(new THREE.ConeGeometry(.09*u,.2*u,24), mat(0xf5f5ff,.5,.1), -hw*.55, -hh+.1*u, -D*.12);
+  add(new THREE.BoxGeometry(.16*u,.16*u,.16*u), mat(0xff6a3d,.4,.3), hw*.25, -hh+.08*u, -D*.9, (m,t)=>{ m.rotation.y = t*.3; });
+  // Esferas emisivas flotantes
+  [[.4,.5,.2],[-.3,.3,.65],[.1,-.25,.9]].forEach(([fx,fy,fz],i)=>{
+    const y0 = hh*fy;
+    const m = add(new THREE.SphereGeometry(.04*u,16,12),
+      new THREE.MeshStandardMaterial({color:0xffffff, emissive:i%2?0xff3d8b:0x19d3ff, emissiveIntensity:2}),
+      hw*fx, y0, -D*fz, (o,t)=>{ o.position.y = y0 + Math.sin(t*1.2+i)*.03*u; });
+    m.castShadow = false;
+  });
 
-Implementa un sistema de seguimiento mediante la cámara frontal.
+  // Luces
+  spot.position.set(0, hh*.95, -D*.5); spot.target.position.set(0,-hh,-D*.5);
+  pc.position.set(-hw*.8, 0, -D*.2); pm.position.set(hw*.8, hh*.3, -D*.8);
+}
 
-Requisitos:
+/* ---------- Proyección asimétrica (Off-Axis / Generalized Perspective) ---------- */
+// La pantalla es el rectángulo [-W/2,W/2]x[-H/2,H/2] en z=0; el ojo está en (ex,ey,ez), ez>0.
+// Los bordes del frustum en el plano cercano se obtienen por semejanza de triángulos:
+// borde_near = (borde_pantalla - posición_ojo) * near / ez. La cámara no rota: sólo se desplaza.
+function applyProjection(ex, ey, ez){
+  const n = Math.max(.05, ez*.05), f = cfg.dist + Math.max(cfg.w,cfg.h)*cfg.depth*4, k = n/ez;
+  const l = (-cfg.w/2 - ex)*k, r = (cfg.w/2 - ex)*k, b = (-cfg.h/2 - ey)*k, t = (cfg.h/2 - ey)*k;
+  camera.position.set(ex, ey, ez);
+  camera.projectionMatrix.makePerspective(l, r, t, b, n, f);
+  camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+}
 
-- Solicitar permiso para utilizar la cámara.
-- Detectar la posición de la cabeza.
-- Obtener coordenadas horizontales X, verticales Y y profundidad Z.
-- Estimar la posición relativa de la cabeza respecto a la pantalla.
-- Actualizar el seguimiento continuamente.
-- Aplicar suavizado para evitar movimientos bruscos.
-- Mantener el seguimiento cuando el usuario se mueve ligeramente.
-- Mostrar un indicador visual de detección facial.
-- Mostrar un mensaje cuando no se detecte el rostro.
+/* ---------- Seguimiento facial ---------- */
+const video = $('cam');
+let landmarker = null, stream = null, running = false, lowRes = false;
+let lastDet = 0, lastVideoTime = -1, baseInt = mobile ? 50 : 33, detInt = baseInt, costEma = 0, nDet = 0;
+const track = {calibrated:false, offX:0, offY:0, zCal:1, lastSeen:0};
+const tgt = {x:0,y:0,z:cfg.dist}, cur = {x:0,y:0,z:cfg.dist};
 
-Utiliza MediaPipe Face Landmarker y aprovecha sus landmarks faciales para estimar el movimiento de la cabeza.
+async function loadLandmarker(){
+  if(landmarker) return landmarker;
+  const mp = await import(MP + '/+esm');
+  const fs = await mp.FilesetResolver.forVisionTasks(MP + '/wasm');
+  const mk = d => mp.FaceLandmarker.createFromOptions(fs, {
+    baseOptions:{modelAssetPath:MODEL, delegate:d}, runningMode:'VIDEO', numFaces:1,
+    outputFaceBlendshapes:false, outputFacialTransformationMatrixes:false});
+  try{ landmarker = await mk('GPU'); }catch(e){ landmarker = await mk('CPU'); }
+  return landmarker;
+}
+function updatePreview(){ video.classList.toggle('show', running && $('prev').checked); }
 
-No confundas el movimiento de los ojos con el movimiento de la cabeza.
+async function start(){
+  if(running) return;
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    setStatus('err','Cámara no disponible: se requiere HTTPS o localhost'); return;
+  }
+  $('bStart').disabled = true; setStatus('wait','Cargando modelo de seguimiento…');
+  try{ await loadLandmarker(); }
+  catch(e){ console.error(e); setStatus('err','No se pudo cargar MediaPipe (revisa tu conexión)'); $('bStart').disabled = false; return; }
+  setStatus('wait','Solicitando cámara…');
+  try{
+    stream = await navigator.mediaDevices.getUserMedia({audio:false, video:{facingMode:'user',
+      width:{ideal:mobile?480:640}, height:{ideal:mobile?360:480}, frameRate:{ideal:30}}});
+  }catch(e){
+    const msg = e.name==='NotAllowedError' ? 'Permiso de cámara denegado' :
+                e.name==='NotFoundError' ? 'No se encontró ninguna cámara' : 'No se pudo abrir la cámara ('+e.name+')';
+    setStatus('err', msg); $('bStart').disabled = false; return;
+  }
+  video.srcObject = stream;
+  try{ await video.play(); }catch(e){}
+  running = true; lowRes = false; lastVideoTime = -1; detInt = baseInt; costEma = 0;
+  track.calibrated = false; track.lastSeen = performance.now();
+  $('bStop').disabled = false; updatePreview(); setStatus('wait','Buscando rostro…');
+  if(mobile) $('panel').classList.remove('open');
+}
+function stop(){
+  running = false;
+  if(stream){ stream.getTracks().forEach(t=>t.stop()); stream = null; }
+  video.srcObject = null; video.classList.remove('show','ok');
+  $('lost').style.display = 'none'; $('bStart').disabled = false; $('bStop').disabled = true;
+  tgt.x = tgt.y = 0; tgt.z = cfg.dist; setStatus('', 'Cámara apagada');
+}
+$('bStart').addEventListener('click', start);
+$('bStop').addEventListener('click', stop);
+$('bCal').addEventListener('click', ()=>{ track.calibrated = false; });
+$('bReset').addEventListener('click', ()=>{
+  Object.assign(cfg, defaults()); track.calibrated = false;
+  cur.x = cur.y = 0; cur.z = cfg.dist; resize(true); syncUI(); build();
+});
+window.addEventListener('pagehide', ()=>{ stop(); if(landmarker){ try{ landmarker.close(); }catch(e){} landmarker = null; } });
 
-3. SISTEMA DE PERSPECTIVA 3D (LO MÁS IMPORTANTE)
+function detect(t){
+  if(t - lastDet < detInt || video.readyState < 2 || video.currentTime === lastVideoTime) return;
+  lastDet = t; lastVideoTime = video.currentTime;
+  const t0 = performance.now(); let res;
+  try{ res = landmarker.detectForVideo(video, t0); }catch(e){ return; }
+  costEma = costEma*.9 + (performance.now()-t0)*.1;
+  // Adaptación a dispositivos lentos: menos frecuencia y menor resolución de entrada
+  if(costEma > detInt*.6) detInt = Math.min(150, detInt*1.1);
+  else if(costEma < detInt*.25) detInt = Math.max(baseInt, detInt*.97);
+  if(costEma > 35 && !lowRes && stream){
+    lowRes = true; stream.getVideoTracks()[0].applyConstraints({width:320, height:240}).catch(()=>{});
+  }
+  const lm = res.faceLandmarks && res.faceLandmarks[0];
+  if(!lm) return;
+  track.lastSeen = t;
+  const vw = video.videoWidth, vh = video.videoHeight;
+  // Comisuras externas de los ojos (33, 263): puntos rígidos del cráneo, no dependen de hacia dónde miran los ojos
+  const a = lm[33], b = lm[263];
+  const ipd = Math.hypot((b.x-a.x)*vw, (b.y-a.y)*vh, (b.z-a.z)*vw); // en 3D: compensa el giro de la cabeza (yaw)
+  const f = vw*.8;                              // focal aproximada en píxeles (FOV horizontal ≈ 64°)
+  const Z = f*IPD_CM/ipd;                        // modelo pinhole: Z = f·IPD_real / IPD_px
+  const cx = (a.x+b.x)/2*vw, cy = (a.y+b.y)/2*vh;
+  const X = -(cx - vw/2)*Z/f, Y = -(cy - vh/2)*Z/f; // X a la derecha, Y arriba (la imagen de la cámara frontal viene espejada)
+  if(!track.calibrated){ track.offX = X; track.offY = Y; track.zCal = Z; track.calibrated = true; }
+  tgt.x = (X - track.offX)*cfg.sens;
+  tgt.y = (Y - track.offY)*cfg.sens;
+  tgt.z = cfg.useZ ? cfg.dist*Z/track.zCal : cfg.dist;
+  if(++nDet % 6 === 0) setStatus('ok', `Rostro detectado · X ${tgt.x.toFixed(1)} Y ${tgt.y.toFixed(1)} Z ${tgt.z.toFixed(0)} cm`);
+}
 
-Implementa una cámara virtual con perspectiva asimétrica mediante una matriz de proyección personalizada.
+/* ---------- Tamaño y bucle ---------- */
+let rt = 0;
+function resize(force){
+  renderer.setPixelRatio(Math.min(devicePixelRatio||1, mobile?1.5:2));
+  renderer.setSize(innerWidth, innerHeight, false);
+  const h = Math.round(cfg.w*innerHeight/innerWidth*2)/2;
+  if(force || Math.abs(h - cfg.h) > .01){ cfg.h = Math.min(80, Math.max(3, h)); syncUI(); build(); }
+}
+addEventListener('resize', ()=>{ clearTimeout(rt); rt = setTimeout(()=>resize(false), 120); });
 
-La posición del observador debe determinar el frustum de la cámara virtual.
+let prev = performance.now();
+function frame(t){
+  requestAnimationFrame(frame);
+  const dt = Math.min(.1, (t - prev)/1000); prev = t;
+  if(running){
+    detect(t);
+    const isLost = running && t - track.lastSeen > 500;
+    $('lost').style.display = isLost ? 'block' : 'none';
+    video.classList.toggle('ok', !isLost);
+    if(isLost) setStatus('err','Rostro no detectado');
+  } else { tgt.x = tgt.y = 0; tgt.z = cfg.dist; }
+  // Suavizado exponencial independiente de la tasa de fotogramas
+  const k = 1 - Math.pow(cfg.smooth, dt*60);
+  cur.x += (tgt.x - cur.x)*k; cur.y += (tgt.y - cur.y)*k; cur.z += (tgt.z - cur.z)*k;
+  const lim = Math.max(cfg.w, cfg.h)*1.5;
+  applyProjection(Math.max(-lim,Math.min(lim,cur.x)), Math.max(-lim,Math.min(lim,cur.y)), Math.max(8, cur.z));
+  anim.forEach(([m,fn])=>fn(m, t/1000));
+  renderer.render(scene, camera);
+}
 
-El monitor debe comportarse como una ventana física:
-
-- Si el usuario mueve la cabeza hacia la izquierda, debe poder observar el mundo virtual desde la izquierda.
-- Si se mueve hacia la derecha, debe descubrir otras partes de la escena.
-- Si se mueve hacia arriba o abajo, debe cambiar la perspectiva vertical.
-- Si se acerca o aleja, debe cambiar la perspectiva de acuerdo con su distancia a la pantalla.
-
-IMPORTANTE:
-No implementes esto mediante una simple rotación del objeto o de la cámara. Calcula la proyección teniendo en cuenta la posición del observador y las dimensiones físicas simuladas de la pantalla.
-
-Utiliza una técnica de Off-Axis Projection o Generalized Perspective Projection.
-
-Incluye parámetros configurables para:
-
-- Ancho físico de pantalla.
-- Alto físico de pantalla.
-- Distancia inicial del observador.
-- Campo de visión y escala de perspectiva.
-
-4. ESCENA 3D DE DEMOSTRACIÓN
-
-Crea un entorno tridimensional que permita comprobar claramente la profundidad.
-
-La escena debe incluir:
-
-- Una habitación virtual.
-- Paredes laterales.
-- Suelo y techo.
-- Un cubo central.
-- Varios objetos distribuidos a distintas profundidades.
-- Iluminación y sombras.
-- Materiales con diferentes propiedades.
-- Texturas o detalles visuales.
-
-La escena debe aprovechar la perspectiva para que al mover la cabeza se aprecien partes que antes estaban ocultas.
-
-Diseña una estética moderna, oscura y tecnológica.
-
-5. INTERFAZ
-
-Diseña una interfaz elegante y minimalista con estilo tecnológico.
-
-Incluye:
-
-- Botón para iniciar la cámara.
-- Botón para detener la cámara.
-- Indicador del estado de seguimiento.
-- Vista previa pequeña de la cámara, opcional y ocultable.
-- Control de sensibilidad del seguimiento.
-- Control de suavizado.
-- Calibración de distancia.
-- Configuración de dimensiones físicas de pantalla.
-- Botón para reiniciar la calibración.
-- Selector para activar o desactivar el seguimiento de profundidad.
-
-La interfaz debe adaptarse a teléfonos y computadores.
-
-6. OPTIMIZACIÓN Y COMPATIBILIDAD
-
-Debe funcionar en:
-
-- Google Chrome para Android.
-- Samsung Internet.
-- Safari para iOS.
-- Google Chrome para Windows.
-- Navegadores de escritorio compatibles con WebGL.
-
-Optimiza el procesamiento para dispositivos móviles.
-
-Requisitos:
-
-- Adaptación automática a diferentes resoluciones.
-- Uso eficiente de CPU y GPU.
-- Evitar fugas de memoria.
-- Limitar el procesamiento facial a una frecuencia razonable.
-- Mantener el renderizado fluido.
-- Reducir la resolución de procesamiento facial en dispositivos lentos.
-
-Solicita la cámara mediante "navigator.mediaDevices.getUserMedia()".
-
-Explica en la interfaz que se requiere HTTPS o localhost para acceder a la cámara.
-
-7. ARQUITECTURA Y CALIDAD DEL CÓDIGO
-
-- Entrega el HTML completo y funcional.
-- No utilices pseudocódigo.
-- No dejes funciones sin implementar.
-- No sustituyas el seguimiento facial por movimientos aleatorios.
-- No utilices datos simulados como sustituto de la cámara.
-- Gestiona los errores de permisos y carga de bibliotecas.
-- Organiza el JavaScript en funciones claras.
-- Añade comentarios en las partes matemáticas importantes.
-- Comprueba que los botones realmente funcionen.
-
-8. PRUEBAS Y RESULTADO FINAL
-
-Antes de finalizar, revisa:
-
-1. Que la cámara frontal se active correctamente.
-2. Que la detección facial actualice las coordenadas.
-3. Que el movimiento de cabeza modifique la perspectiva 3D.
-4. Que la proyección sea asimétrica y dependa de la posición del observador.
-5. Que el diseño se adapte a dispositivos móviles.
-6. Que no existan errores críticos de JavaScript.
-
-ENTREGA FINAL:
-
-Devuelve exclusivamente el contenido completo de "index.html" dentro de un bloque de código.
-
-No entregues explicaciones previas, archivos adicionales ni fragmentos incompletos.
-
-Prioriza que funcione correctamente por encima de añadir efectos visuales innecesarios.
+syncUI(); resize(true); requestAnimationFrame(frame);
+if(!window.isSecureContext) setStatus('err','Sin contexto seguro: la cámara requiere HTTPS o localhost');
+</script>
+</body>
+</html>
